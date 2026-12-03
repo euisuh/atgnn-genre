@@ -321,7 +321,10 @@ def get_dataloaders(cfg):
 
     train_loader = DataLoader(train_ds, batch_size=cfg.batch_size,
                               shuffle=True,  num_workers=4,
-                              collate_fn=collate, pin_memory=True)
+                              collate_fn=collate, pin_memory=True,
+                              # Seeds shuffle order and per-worker torch/numpy/random
+                              # state (workers derive their seeds from this generator).
+                              generator=torch.Generator().manual_seed(cfg.seed))
     val_loader   = DataLoader(val_ds,   batch_size=cfg.batch_size,
                               shuffle=False, num_workers=4,
                               collate_fn=collate_skip_none, pin_memory=True)
