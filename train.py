@@ -35,6 +35,8 @@ import dataclasses
 from copy import deepcopy
 from typing import Dict, Optional
 
+import random
+
 import numpy as np
 import torch
 import torch.optim as optim
@@ -219,6 +221,8 @@ def parse_args():
     p.add_argument("--max_steps",  type=int,   default=None,
                    help="Cap batches per epoch (smoke test use)")
     p.add_argument("--lr",         type=float, default=5e-4)
+    p.add_argument("--seed",       type=int,   default=HATGNNConfig.seed,
+                   help="Seed for python/numpy/torch and DataLoader shuffling")
     p.add_argument("--run_name",   type=str,   default=None)
     p.add_argument("--data_root",  type=str,   default="data/mtg_jamendo")
     p.add_argument("--output_dir", type=str,   default="outputs")
@@ -273,6 +277,7 @@ def build_config(args) -> HATGNNConfig:
         batch_size=args.batch_size,
         lr=args.lr,
         lam=args.lam,
+        seed=getattr(args, "seed", HATGNNConfig.seed),
         data_root=args.data_root,
         output_dir=args.output_dir,
         use_text_init=args.text_init,
@@ -286,6 +291,13 @@ def build_config(args) -> HATGNNConfig:
     cfg.resume = getattr(args, "resume", None)
     cfg.max_steps = getattr(args, "max_steps", None)
     return cfg
+
+
+def set_seed(seed: int):
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)          # also seeds CUDA/MPS generators
+    torch.cuda.manual_seed_all(seed)
 
 
 # ── LR schedule ──────────────────────────────────────────────────────────────
@@ -387,7 +399,9 @@ def run_experiment(cfg, run_name: str, device: str,
     print(f"  Run: {run_name}")
     print(f"  backbone={cfg.backbone}  text_init={cfg.use_text_init}  "
           f"hierarchy={cfg.use_hierarchy}  cross_modal={cfg.cross_modal}")
+    print(f"  seed={cfg.seed}")
     print(f"{'='*60}")
+    set_seed(cfg.seed)
 
     os.makedirs(cfg.output_dir, exist_ok=True)
     run_dir = os.path.join(cfg.output_dir, run_name)
@@ -521,6 +535,7 @@ def run_experiment(cfg, run_name: str, device: str,
             "hierarchy":   cfg.use_hierarchy,
             "cross_modal": cfg.cross_modal,
             "lam":         cfg.lam,
+            "seed":        cfg.seed,
         },
         "best_val_mAP": best_map,
         "test_metrics": test_metrics,
@@ -590,10 +605,11 @@ def run_all_ablations(base_args):
               f"{m['mAP_all']:>8.4f} {m['mAP_genre']:>8.4f} "
               f"{m['mAP_mood']:>8.4f} {m['consistency_overall']:>8.4f}")
 
-    os.makedirs("outputs", exist_ok=True)
-    with open("outputs/ablation_summary.json", "w") as f:
+    os.makedirs(base_args.output_dir, exist_ok=True)
+    summary_path = os.path.join(base_args.output_dir, "ablation_summary.json")
+    with open(summary_path, "w") as f:
         json.dump(all_results, f, indent=2)
-    print("\nSaved to outputs/ablation_summary.json")
+    print(f"\nSaved to {summary_path}")
 
     # W&B summary table (logged on last run's entity for visibility)
     if base_args.wandb_project:
@@ -642,10 +658,11 @@ def run_ssl_experiments(base_args):
               f"{m['mAP_all']:>8.4f} {m['mAP_genre']:>8.4f} "
               f"{m['mAP_mood']:>8.4f}")
 
-    os.makedirs("outputs", exist_ok=True)
-    with open("outputs/ssl_summary.json", "w") as f:
+    os.makedirs(base_args.output_dir, exist_ok=True)
+    summary_path = os.path.join(base_args.output_dir, "ssl_summary.json")
+    with open(summary_path, "w") as f:
         json.dump(all_results, f, indent=2)
-    print("\nSaved to outputs/ssl_summary.json")
+    print(f"\nSaved to {summary_path}")
 
     # W&B summary table
     if base_args.wandb_project:

@@ -48,6 +48,7 @@ class HATGNNConfig:
     mixup_alpha:  float = 0.5
     time_mask:    int   = 192        # frames
     freq_mask:    int   = 48         # bins
+    seed:         int   = 0          # python/numpy/torch + DataLoader shuffle
 
     # ── Data ────────────────────────────────────────────────────────────────
     sample_rate:  int   = 16000

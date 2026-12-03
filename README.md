@@ -13,7 +13,10 @@ fusion — each of which is independently ablatable from the CLI.
 > **Status:** active research code. The full training pipeline (data → precompute
 > → train → evaluate) runs end-to-end on GPU; final experiment results are not yet
 > committed to this repo, so no metrics are reported below. Session-by-session
-> engineering notes live in [`reports/`](reports/).
+> engineering notes live in [`reports/`](reports/). "Table 1" / "Table 2" below
+> refer to tables in the external manuscript, not to anything in this repo.
+> Multi-seed Table 1 runs (3 seeds) have not been run yet: they need a CUDA GPU
+> with PyG and the MTG-Jamendo audio (~64 GB), see [Running on a cloud GPU](#running-on-a-cloud-gpu).
 
 ---
 
@@ -186,6 +189,12 @@ python train.py --run_all_ablations --epochs 50
 
 # Table 2 — self-supervised backbones
 python train.py --run_ssl_experiments --epochs 50
+
+# Seeded repeats: --seed (default 0, configs/default.py) seeds python/numpy/torch
+# and DataLoader shuffling; give each seed its own --output_dir
+for s in 0 1 2; do
+    python train.py --run_all_ablations --epochs 50 --seed $s --output_dir outputs/seed$s
+done
 
 # Consistency-loss weight sweep
 for lam in 0.1 0.3 0.5 1.0; do
