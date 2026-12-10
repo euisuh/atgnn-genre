@@ -293,6 +293,8 @@ MIT (see [`LICENSE`](LICENSE)).
 
 ## Citation
 
+To cite this code, use [`CITATION.cff`](CITATION.cff) (GitHub's "Cite this repository" button reads it). The manuscript is not yet public; cite it instead once it is.
+
 This repository builds on:
 
 - Singh et al., *ATGNN: Audio Tagging Graph Neural Network*, IEEE Signal Processing Letters, 2024
