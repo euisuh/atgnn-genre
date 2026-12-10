@@ -1,0 +1,13 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using these metadata."
+title: "H-ATGNN: hierarchical audio tagging graph neural network"
+type: software
+authors:
+  - family-names: Jeong
+    given-names: Euisuh
+repository-code: "https://github.com/euisuh/atgnn-genre"
+license: MIT
+keywords:
+  - music tagging
+  - graph neural network
+  - MTG-Jamendo
