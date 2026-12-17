@@ -17,6 +17,8 @@ fusion — each of which is independently ablatable from the CLI.
 > refer to tables in the external manuscript, not to anything in this repo.
 > Multi-seed Table 1 runs (3 seeds) have not been run yet: they need a CUDA GPU
 > with PyG and the MTG-Jamendo audio (~64 GB), see [Running on a cloud GPU](#running-on-a-cloud-gpu).
+> A one-chunk [smoke-scale result](#smoke-scale-result) is planned with exact commands
+> and a cost estimate; it is not the paper result.
 
 ---
 
@@ -222,6 +224,78 @@ Metrics are computed at the end of each run and written to
 `outputs/{run_name}/results.json` (overall / genre / mood mAP, hierarchy
 consistency, common-vs-rare sub-genre gap). `--run_all_ablations` additionally
 prints a summary table and writes `outputs/ablation_summary.json`.
+
+---
+
+## Smoke-scale result
+
+> **Not the paper result.** One seed, one CNN ablation (the ATGNN baseline) and one
+> MTG-Jamendo audio chunk. It shows that the pipeline turns audio into a real test
+> metric end to end. With about a hundred training tracks and a few dozen test tracks
+> the numbers are noisy and say nothing about H-ATGNN versus ATGNN; Table 1 needs the
+> 20-chunk, 3-seed runs above.
+
+**Smallest run.** The `baseline` ablation (no `--text_init`, no `--hierarchy`, no
+cross-modal fusion) on audio chunk `00`, seed 0. It needs no label text embeddings,
+no CLAP or MuQ-MuLan embeddings and no pretrained SSL weights, only the metadata,
+the official split-0 files and one ~3.2 GB audio chunk. Chunk `00` holds 586 tracks;
+in the earlier CPU smoke test about 112 of them fell in the training split
+([`reports/2026-03-25.md`](reports/2026-03-25.md)), and the 15-chunk run in
+[`reports/2026-04-02.md`](reports/2026-04-02.md) had a train / validation / test ratio
+of roughly 1986 / 746 / 877, so expect a few dozen validation and test tracks.
+
+**Commands** (on a single-GPU Linux box, from the repo root):
+
+```bash
+bash cloud/setup.sh                                                  # deps, auto-detects CUDA
+python scripts/download_mtg_jamendo.py --output data/mtg_jamendo --chunks 0   # metadata + splits + chunk 00
+python scripts/download_mtg_jamendo.py --output data/mtg_jamendo --verify
+python scripts/precompute_spectrograms.py --data_root data/mtg_jamendo      # cache log-mels once
+python train.py --run_name smoke_baseline_chunk00_seed0 --seed 0 \
+    --epochs 50 --batch_size 24 --output_dir outputs/smoke
+```
+
+The dataset loader keeps only tracks whose audio is present, so no extra flag is
+needed to restrict training to chunk `00`. Test metrics land in
+`outputs/smoke/smoke_baseline_chunk00_seed0/results.json`; print the table row with:
+
+```bash
+python - <<'EOF'
+import json
+m = json.load(open("outputs/smoke/smoke_baseline_chunk00_seed0/results.json"))["test_metrics"]
+gap = m.get("mAP_subgenre_common", 0) - m.get("mAP_subgenre_rare", 0)
+print(" | ".join(f"{v:.4f}" for v in (m["mAP_all"], m["mAP_mood"], m["mAP_genre"],
+                                     m["mAP_subgenre"], m["consistency_overall"], gap)))
+EOF
+```
+
+**Estimated time and cost.** This is an estimate from the repo's own notes, not a
+measured run:
+
+| Step | Estimate | Basis |
+|---|---|---|
+| `cloud/setup.sh` | ~3 min | [`cloud/README.md`](cloud/README.md) |
+| Download metadata + chunk `00` (~3.2 GB) | ~5–15 min | depends on the pod's link to the MTG CDN |
+| Precompute spectrograms | ~5–10 min, CPU | 0.5–2 s per file ([`reports/2026-04-02.md`](reports/2026-04-02.md)) |
+| Train 50 epochs + test | ~5–10 min of GPU time | ~5 steps per epoch at batch size 24 on cached spectrograms |
+| **Total pod time** | **~20–40 min on one A10 or L4 (24 GB)** | |
+
+The GPU is busy for only a few minutes; most of the pod time is download and
+caching. At RunPod's on-demand L4 price of $0.69/hr (pricing page, 17 Dec 2026)
+that is about $0.25–0.50, and an A10 at a similar hourly rate costs about the same.
+The CNN baseline fits comfortably in 24 GB.
+
+One caveat on the schedule: `lr_warmup` is 1,000 optimizer steps
+(`configs/default.py`) and the scheduler steps once per batch, so ~250 steps on one
+chunk never leave linear warmup, and the learning rate peaks at about a quarter of
+`--lr`. The number below is therefore a pipeline check, not a tuned baseline.
+
+| Run | Audio | Seed | Epochs | Test mAP (all) | mood | genre | sub-genre | Consistency | Rare gap |
+|---|---|---|---|---|---|---|---|---|---|
+| `baseline` (ATGNN) | chunk `00` | 0 | 50 | _pending_ | _pending_ | _pending_ | _pending_ | _pending_ | _pending_ |
+
+_Not run yet. The CPU smoke numbers in `reports/2026-03-25.md` (2 epochs, mAP 0.085)
+come from an earlier code version and are not this result._
 
 ---
 
