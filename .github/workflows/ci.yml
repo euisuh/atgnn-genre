@@ -16,9 +16,9 @@ jobs:
         run: python -m compileall -q configs models scripts utils train.py
       - name: Shell syntax
         run: for f in cloud/*.sh; do bash -n "$f"; done
-      # CPU torch only (no PyG): tests cover utils/hierarchy.py and utils/metrics.py.
+      # CPU torch only (no PyG): tests cover the label loader, hierarchy and metrics.
       - name: Unit tests
         run: |
-          pip install torch==2.4.1 --index-url https://download.pytorch.org/whl/cpu
+          pip install torch==2.4.1 torchaudio==2.4.1 --index-url https://download.pytorch.org/whl/cpu
           pip install numpy scikit-learn pytest
           python -m pytest -q tests

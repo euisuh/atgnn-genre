@@ -7,14 +7,11 @@ Download instructions:
 
 Expected directory structure:
   data/mtg_jamendo/
-    autotagging_moodtheme.tsv      <- mood labels
-    autotagging_genre.tsv          <- genre labels
-    autotagging_subgenre.tsv       <- sub-genre labels (if available, else derived)
     splits/
-      split-0/
-        train.tsv
-        validation.tsv
-        test.tsv
+      split-0/                     <- official all-category split files
+        autotagging-train.tsv
+        autotagging-validation.tsv
+        autotagging-test.tsv
     audio/                         <- raw mp3/wav files
       00/track_000000.mp3
       ...
@@ -22,6 +19,7 @@ Expected directory structure:
 
 import os
 import csv
+import re
 import torch
 import numpy as np
 import torchaudio
@@ -33,6 +31,16 @@ from utils.hierarchy import (
     MOODS, GENRES, SUBGENRES,
     SUBGENRE_GENRE_MAP, GENRE_TO_MOOD_PRIMARY,
 )
+
+
+# Official tags have no spaces or punctuation ("hiphop", "synthpop", "newage").
+_ALIASES = {"rnb": "rb", "drumnbass": "drumandbass"}
+
+
+def _key(name: str) -> str:
+    key = re.sub(r"[^a-z0-9]", "", name.lower())
+    return _ALIASES.get(key, key)
+
 
 
 class MTGJamendoDataset(Dataset):
@@ -70,9 +78,9 @@ class MTGJamendoDataset(Dataset):
         self.cross_modal_emb_dir = cross_modal_emb_dir
 
         # Build label vocabs
-        self.mood_to_idx    = {m: i for i, m in enumerate(MOODS)}
-        self.genre_to_idx   = {g: i for i, g in enumerate(GENRES)}
-        self.sub_to_idx     = {s: i for i, s in enumerate(SUBGENRES)}
+        self.mood_to_idx    = {_key(m): i for i, m in enumerate(MOODS)}
+        self.genre_to_idx   = {_key(g): i for i, g in enumerate(GENRES)}
+        self.sub_to_idx     = {_key(s): i for i, s in enumerate(SUBGENRES)}
 
         # Load split TSV
         self.items = self._load_split()
@@ -89,20 +97,33 @@ class MTGJamendoDataset(Dataset):
 
     def _load_split(self) -> List[Dict]:
         split_file = os.path.join(
-            self.root, "splits", "split-0", f"{self.split}.tsv"
+            self.root, "splits", "split-0", f"autotagging-{self.split}.tsv"
         )
         items = []
         with open(split_file, "r") as f:
-            reader = csv.DictReader(f, delimiter="\t")
-            for row in reader:
-                # Normalise column names to lowercase (skip None overflow keys)
-                row = {k.lower(): v for k, v in row.items() if k is not None}
+            # Official format: TRACK_ID ARTIST_ID ALBUM_ID PATH DURATION TAGS,
+            # tab-separated, with one extra column per additional tag.
+            reader = csv.reader(f, delimiter="\t")
+            header = [h.lower() for h in next(reader)]
+            n_fixed = header.index("tags")
+            for fields in reader:
+                row = dict(zip(header[:n_fixed], fields))
+                row["tags"] = fields[n_fixed:]
+                # Instrument-only tracks have no target at any level
+                if not any(t.startswith(("genre---", "mood/theme---"))
+                           for t in row["tags"]):
+                    continue
                 # Only keep tracks whose audio file is present
                 audio_path = os.path.join(self.root, "audio", row["path"])
                 if os.path.exists(audio_path):
                     items.append(row)
         print(f"  [{self.split}] {len(items)} tracks with audio found")
         return items
+
+    def subgenre_counts(self) -> Dict[str, int]:
+        """Number of tracks explicitly tagged with each sub-genre."""
+        counts = sum(self._parse_labels(row)[2] == 1.0 for row in self.items)
+        return {name: int(c) for name, c in zip(SUBGENRES, counts)}
 
     def _parse_labels(self, row: Dict) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         n_mood  = len(MOODS)
@@ -113,27 +134,28 @@ class MTGJamendoDataset(Dataset):
         genre_vec = np.zeros(n_genre, dtype=np.float32)
         sub_vec   = np.zeros(n_sub,   dtype=np.float32)
 
-        # Tags are comma-separated in the TSV, prefixed with category
-        tags = row.get("tags", "").split(",")
-        for tag in tags:
-            tag = tag.strip().lower()
-            if tag.startswith("mood/theme---"):
-                t = tag.replace("mood/theme---", "").replace("-", " ")
-                if t in self.mood_to_idx:
-                    mood_vec[self.mood_to_idx[t]] = 1.0
-            elif tag.startswith("genre---"):
-                t = tag.replace("genre---", "").replace("-", " ")
-                if t in self.genre_to_idx:
-                    genre_vec[self.genre_to_idx[t]] = 1.0
-            # Sub-genre derived from genre if not in dataset
-            # (In real experiment, use MusicBrainz linked sub-genre annotations)
+        tagged_subs = []
+        for tag in row["tags"]:
+            category, _, name = tag.strip().partition("---")
+            key = _key(name)
+            if category == "mood/theme":
+                if key in self.mood_to_idx:
+                    mood_vec[self.mood_to_idx[key]] = 1.0
+            elif category == "genre":
+                if key in self.genre_to_idx:
+                    genre_vec[self.genre_to_idx[key]] = 1.0
+                if key in self.sub_to_idx:
+                    si = self.sub_to_idx[key]
+                    tagged_subs.append(si)
+                    genre_vec[SUBGENRE_GENRE_MAP[si]] = 1.0   # parent genre
 
         # Propagate genre labels downward to sub-genres based on hierarchy
-        # (weak supervision: if genre is positive, all its sub-genres get 0.5 weight)
-        # In a real setup: use actual sub-genre annotations when available
+        # (weak supervision: if genre is positive, all its sub-genres get 0.5 weight;
+        # explicitly tagged sub-genres get 1.0. Evaluation counts only 1.0.)
         for si, gi in enumerate(SUBGENRE_GENRE_MAP):
             if genre_vec[gi] > 0:
                 sub_vec[si] = 0.5   # weak label
+        sub_vec[tagged_subs] = 1.0
 
         # Propagate genre labels upward to moods (if mood annotation missing)
         for gi in range(n_genre):
