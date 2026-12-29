@@ -44,7 +44,7 @@ from torch.optim.lr_scheduler import LambdaLR
 
 from configs.default import HATGNNConfig
 from models.hatgnn import HATGNN, HierarchicalLoss
-from utils.hierarchy import get_hierarchy_config
+from utils.hierarchy import SUBGENRES, get_hierarchy_config
 from utils.metrics import evaluate, print_results
 
 
@@ -98,8 +98,8 @@ def _wandb_log_epoch(run, epoch: int, train_loss: float, val_metrics: dict,
         "val/consistency_genre_mood": val_metrics["consistency_genre_mood"],
         "val/consistency_sub_genre":  val_metrics["consistency_sub_genre"],
         "val/consistency_overall":    val_metrics["consistency_overall"],
-        "val/rare_subgenre_gap":      val_metrics.get("mAP_subgenre_common", 0)
-                                    - val_metrics.get("mAP_subgenre_rare", 0),
+        "val/rare_subgenre_gap":      val_metrics["mAP_subgenre_common"]
+                                    - val_metrics["mAP_subgenre_rare"],
         "epoch_time_s":        elapsed,
     }, step=epoch)
 
@@ -116,8 +116,8 @@ def _wandb_log_test(run, test_metrics: dict, best_val_map: float):
     wandb.summary["test/mAP_subgenre"]         = test_metrics["mAP_subgenre"]
     wandb.summary["test/consistency_overall"]  = test_metrics["consistency_overall"]
     wandb.summary["test/rare_subgenre_gap"]    = (
-        test_metrics.get("mAP_subgenre_common", 0)
-        - test_metrics.get("mAP_subgenre_rare", 0)
+        test_metrics["mAP_subgenre_common"]
+        - test_metrics["mAP_subgenre_rare"]
     )
     wandb.summary["best_val_mAP"]              = best_val_map
 
@@ -175,8 +175,7 @@ def _wandb_summary_table(run, all_results: list, table_name: str):
             round(m["mAP_mood"],    4),
             round(m["mAP_subgenre"], 4),
             round(m["consistency_overall"], 4),
-            round(m.get("mAP_subgenre_common", 0)
-                  - m.get("mAP_subgenre_rare", 0), 4),
+            round(m["mAP_subgenre_common"] - m["mAP_subgenre_rare"], 4),
         ])
 
     table = wandb.Table(columns=columns, data=rows)
@@ -358,7 +357,7 @@ def train_one_epoch(model, loader, criterion, optimizer, scheduler, device,
 
 
 @torch.no_grad()
-def evaluate_epoch(model, loader, device, cfg):
+def evaluate_epoch(model, loader, device, cfg, train_counts):
     model.eval()
     all_preds, all_targets = [], []
 
@@ -383,6 +382,7 @@ def evaluate_epoch(model, loader, device, cfg):
         preds, targets,
         cfg.n_mood, cfg.n_genre, cfg.n_subgenre,
         cfg.genre_to_mood, cfg.subgenre_to_genre,
+        SUBGENRES, train_counts,
     )
 
 
@@ -413,6 +413,7 @@ def run_experiment(cfg, run_name: str, device: str,
 
     # ── Data ──
     train_loader, val_loader, test_loader = get_dataloaders(cfg)
+    train_counts = train_loader.dataset.subgenre_counts()
 
     # ── Model ──
     model = HATGNN(cfg).to(device)
@@ -478,7 +479,7 @@ def run_experiment(cfg, run_name: str, device: str,
             model, train_loader, criterion, optimizer, scheduler, device,
             max_steps=getattr(cfg, "max_steps", None),
         )
-        val_metrics = evaluate_epoch(model, val_loader, device, cfg)
+        val_metrics = evaluate_epoch(model, val_loader, device, cfg, train_counts)
         elapsed     = time.time() - t0
 
         # Current LR (from last scheduler step)
@@ -519,7 +520,7 @@ def run_experiment(cfg, run_name: str, device: str,
 
     # ── Test evaluation ──
     model.load_state_dict(torch.load(best_ckpt, map_location=device))
-    test_metrics = evaluate_epoch(model, test_loader, device, cfg)
+    test_metrics = evaluate_epoch(model, test_loader, device, cfg, train_counts)
     print_results(test_metrics, prefix=f"TEST — {run_name}")
 
     # ── W&B test summary + checkpoint upload ──

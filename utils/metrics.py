@@ -94,7 +94,7 @@ def compute_rare_class_metrics(preds: np.ndarray, targets: np.ndarray,
                                  ) -> Tuple[float, float]:
     """
     Separate mAP for rare (< rare_threshold training samples) vs common classes.
-    Returns (mAP_rare, mAP_common).
+    Returns (mAP_rare, mAP_common); nan for a group with no evaluable class.
     """
     rare_aps, common_aps = [], []
     for c, name in enumerate(label_names):
@@ -110,18 +110,22 @@ def compute_rare_class_metrics(preds: np.ndarray, targets: np.ndarray,
         else:
             common_aps.append(ap)
 
-    return (float(np.mean(rare_aps))   if rare_aps   else 0.0,
-            float(np.mean(common_aps)) if common_aps else 0.0)
+    return (float(np.mean(rare_aps))   if rare_aps   else float("nan"),
+            float(np.mean(common_aps)) if common_aps else float("nan"))
 
 
 def evaluate(preds: np.ndarray, targets: np.ndarray,
              n_mood: int, n_genre: int, n_subgenre: int,
              genre_to_mood: List[int],
              subgenre_to_genre: List[int],
-             label_names: List[str] = None) -> Dict[str, float]:
+             subgenre_names: List[str],
+             train_counts: Dict[str, int]) -> Dict[str, float]:
     """
     Full evaluation suite. Returns a dict of all metrics.
+    Only targets equal to 1 are positives; 0.5 weak labels are training-only.
+    train_counts: training positives per sub-genre name, for the rare/common split.
     """
+    targets = (targets >= 1.0).astype(int)
     om, og = 0, n_mood
     os_ = n_mood + n_genre
 
@@ -131,6 +135,10 @@ def evaluate(preds: np.ndarray, targets: np.ndarray,
         "mAP_genre":    compute_map(preds[:, og:os_], targets[:, og:os_]),
         "mAP_subgenre": compute_map(preds[:, os_:],   targets[:, os_:]),
     }
+    rare, common = compute_rare_class_metrics(
+        preds[:, os_:], targets[:, os_:], subgenre_names, train_counts)
+    results["mAP_subgenre_rare"] = rare
+    results["mAP_subgenre_common"] = common
     results.update(compute_consistency(
         preds, n_mood, n_genre, n_subgenre,
         genre_to_mood, subgenre_to_genre))

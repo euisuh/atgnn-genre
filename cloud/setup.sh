@@ -29,7 +29,7 @@ echo ""
 # These require --no-build-isolation so they can see the installed torch.
 PYG_WHL="https://data.pyg.org/whl/torch-${TORCH_VER}+${CUDA_TAG}.html"
 echo "[1/4] Installing torch-geometric + extras from ${PYG_WHL}"
-pip install torch-geometric
+pip install torch-geometric==2.7.0   # keep in step with requirements.txt
 pip install --no-build-isolation torch-scatter torch-sparse torch-cluster \
     -f "${PYG_WHL}"
 

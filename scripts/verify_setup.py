@@ -103,7 +103,7 @@ def main():
         splits  = os.path.join(root, "splits", "split-0")
         has_splits = all(
             os.path.exists(os.path.join(splits, f))
-            for f in ["train.tsv", "validation.tsv", "test.tsv"]
+            for f in [f"autotagging-{s}.tsv" for s in ("train", "validation", "test")]
         )
         return (f"{n_audio} mp3 files, {n_clap} CLAP embeddings, "
                 f"splits={'OK' if has_splits else 'MISSING'}")

@@ -45,19 +45,12 @@ METADATA_FILES = {
     "tags.tsv":                   f"{GITHUB_DATA}/tags.tsv",
 }
 
-# Split files hosted on GitHub (no login needed)
+# Split files hosted on GitHub (no login needed). The autotagging-* splits carry
+# genre and mood/theme tags together; the *_moodtheme-* ones have mood tags only.
 GITHUB_RAW = "https://raw.githubusercontent.com/MTG/mtg-jamendo-dataset/master"
 SPLIT_FILES = {
-    "split-0/train.tsv":      f"{GITHUB_RAW}/data/splits/split-0/autotagging_moodtheme-train.tsv",
-    "split-0/validation.tsv": f"{GITHUB_RAW}/data/splits/split-0/autotagging_moodtheme-validation.tsv",
-    "split-0/test.tsv":       f"{GITHUB_RAW}/data/splits/split-0/autotagging_moodtheme-test.tsv",
-}
-
-# Also grab the genre splits
-SPLIT_FILES_GENRE = {
-    "split-0/train_genre.tsv":      f"{GITHUB_RAW}/data/splits/split-0/autotagging_genre-train.tsv",
-    "split-0/validation_genre.tsv": f"{GITHUB_RAW}/data/splits/split-0/autotagging_genre-validation.tsv",
-    "split-0/test_genre.tsv":       f"{GITHUB_RAW}/data/splits/split-0/autotagging_genre-test.tsv",
+    f"split-0/autotagging-{s}.tsv": f"{GITHUB_RAW}/data/splits/split-0/autotagging-{s}.tsv"
+    for s in ("train", "validation", "test")
 }
 
 # Audio chunks — each is a tar.gz of ~3.2GB containing ~5000 tracks
@@ -125,8 +118,7 @@ def download_splits(output_dir: str):
     print("\n[2/3] Downloading split files ...")
     split_dir = os.path.join(output_dir, "splits")
 
-    all_splits = {**SPLIT_FILES, **SPLIT_FILES_GENRE}
-    for rel_path, url in all_splits.items():
+    for rel_path, url in SPLIT_FILES.items():
         dest = os.path.join(split_dir, rel_path)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         try:
@@ -134,50 +126,6 @@ def download_splits(output_dir: str):
         except Exception:
             print(f"  Could not download {rel_path}")
             print(f"  Manual download: {url}")
-
-    # Create unified train/val/test TSVs that merge mood+genre labels
-    _merge_splits(split_dir)
-
-
-def _merge_splits(split_dir: str):
-    """
-    The dataset has separate TSVs for mood and genre tasks.
-    Merge them so each track has all its labels in one row.
-    """
-    import csv
-    from collections import defaultdict
-
-    for subset in ["train", "validation", "test"]:
-        mood_path  = os.path.join(split_dir, "split-0", f"{subset}.tsv")
-        genre_path = os.path.join(split_dir, "split-0", f"{subset}_genre.tsv")
-        out_path   = os.path.join(split_dir, "split-0", f"{subset}_merged.tsv")
-
-        if not os.path.exists(mood_path) or not os.path.exists(genre_path):
-            continue
-        if os.path.exists(out_path):
-            continue
-
-        # Read both, merge tags by track_id
-        tracks = defaultdict(set)
-
-        def _read_tsv(path, tracks):
-            with open(path) as f:
-                reader = csv.DictReader(f, delimiter="\t")
-                for row in reader:
-                    tid = row.get("TRACK_ID") or row.get("track_id", "")
-                    tags = row.get("TAGS") or row.get("tags", "")
-                    tracks[tid].update(t.strip() for t in tags.split(",") if t.strip())
-
-        _read_tsv(mood_path,  tracks)
-        _read_tsv(genre_path, tracks)
-
-        with open(out_path, "w", newline="") as f:
-            writer = csv.writer(f, delimiter="\t")
-            writer.writerow(["track_id", "tags"])
-            for tid, tags in sorted(tracks.items()):
-                writer.writerow([tid, ",".join(sorted(tags))])
-
-        print(f"  Merged {subset}: {len(tracks)} tracks -> {out_path}")
 
 
 def download_audio(output_dir: str, chunks: list):
@@ -207,9 +155,7 @@ def verify_structure(output_dir: str):
     required = [
         "autotagging_genre.tsv",
         "autotagging_moodtheme.tsv",
-        "splits/split-0/train.tsv",
-        "splits/split-0/validation.tsv",
-        "splits/split-0/test.tsv",
+        *(f"splits/{name}" for name in SPLIT_FILES),
     ]
     ok = True
     for rel in required:

@@ -98,7 +98,6 @@ Python 3.10+, PyTorch 2.x. PyTorch Geometric extensions must match your CUDA bui
 pip install -r requirements.txt
 
 # PyG extensions — pick the index matching your torch/CUDA build, e.g. torch 2.4 + cu124:
-pip install torch_geometric
 pip install torch_scatter torch_sparse torch_cluster torch_spline_conv \
     -f https://data.pyg.org/whl/torch-2.4.0+cu124.html
 # CPU-only: -f https://data.pyg.org/whl/torch-2.4.0+cpu.html
@@ -145,7 +144,7 @@ Expected layout:
 data/mtg_jamendo/
   autotagging_moodtheme.tsv
   autotagging_genre.tsv
-  splits/split-0/{train,validation,test}.tsv
+  splits/split-0/autotagging-{train,validation,test}.tsv
   audio/00/track_0000000.mp3 ...
 ```
 
@@ -235,6 +234,20 @@ prints a summary table and writes `outputs/ablation_summary.json`.
 > the numbers are noisy and say nothing about H-ATGNN versus ATGNN; Table 1 needs the
 > 20-chunk, 3-seed runs above.
 
+> **This result predates a fix.** It was recorded before the loader read the official
+> all-category split files and every tag per track, before evaluation returned the
+> rare/common sub-genre mAPs, and before `cloud/setup.sh` pinned `torch-geometric`.
+> The notes below describe the code at `94c8aa8`. Nothing has been re-run since, so
+> these numbers are not comparable with output from the current code.
+
+**Labels in the current code.** Genre and mood/theme tags come from
+`autotagging-{split}.tsv`. A sub-genre is positive when the track carries a matching
+genre tag (for example `genre---techno`). Metrics count explicit labels only; the
+0.5 weak labels derived from the ontology are used for training. Rare and common
+sub-genres are split at 200 training tracks, and the gap is `nan` when either group
+has no class to score. Jamendo has no `joyful`, `tense` or `aggressive` mood tag, and
+several ontology sub-genres have no tag either, so those classes are never scored.
+
 **Smallest run.** The `baseline` ablation (no `--text_init`, no `--hierarchy`, no
 cross-modal fusion) on audio chunk `00`, seed 0. It needs no label text embeddings,
 no CLAP or MuQ-MuLan embeddings and no pretrained SSL weights, only the metadata,
@@ -264,7 +277,7 @@ needed to restrict training to chunk `00`. Test metrics land in
 python - <<'EOF'
 import json
 m = json.load(open("outputs/smoke/smoke_baseline_chunk00_seed0/results.json"))["test_metrics"]
-gap = m.get("mAP_subgenre_common", 0) - m.get("mAP_subgenre_rare", 0)
+gap = m["mAP_subgenre_common"] - m["mAP_subgenre_rare"]
 print(" | ".join(f"{v:.4f}" for v in (m["mAP_all"], m["mAP_mood"], m["mAP_genre"],
                                      m["mAP_subgenre"], m["consistency_overall"], gap)))
 EOF
