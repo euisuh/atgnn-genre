@@ -12,11 +12,13 @@ fusion — each of which is independently ablatable from the CLI.
 
 > **Status:** active research code. The full training pipeline (data → precompute
 > → train → evaluate) runs end-to-end on GPU; final experiment results are not yet
-> committed to this repo, so no metrics are reported below. Session-by-session
+> committed to this repo; the only metrics below are from a one-chunk smoke run. Session-by-session
 > engineering notes live in [`reports/`](reports/). "Table 1" / "Table 2" below
 > refer to tables in the external manuscript, not to anything in this repo.
 > Multi-seed Table 1 runs (3 seeds) have not been run yet: they need a CUDA GPU
 > with PyG and the MTG-Jamendo audio (~64 GB), see [Running on a cloud GPU](#running-on-a-cloud-gpu).
+> A one-chunk [smoke-scale result](#smoke-scale-result) was run on 29 Dec 2026; it is
+> not the paper result.
 
 ---
 
@@ -222,6 +224,112 @@ Metrics are computed at the end of each run and written to
 `outputs/{run_name}/results.json` (overall / genre / mood mAP, hierarchy
 consistency, common-vs-rare sub-genre gap). `--run_all_ablations` additionally
 prints a summary table and writes `outputs/ablation_summary.json`.
+
+---
+
+## Smoke-scale result
+
+> **Not the paper result.** One seed, one CNN ablation (the ATGNN baseline) and one
+> MTG-Jamendo audio chunk. It shows that the pipeline turns audio into a real test
+> metric end to end. With about a hundred training tracks and a few dozen test tracks
+> the numbers are noisy and say nothing about H-ATGNN versus ATGNN; Table 1 needs the
+> 20-chunk, 3-seed runs above.
+
+**Smallest run.** The `baseline` ablation (no `--text_init`, no `--hierarchy`, no
+cross-modal fusion) on audio chunk `00`, seed 0. It needs no label text embeddings,
+no CLAP or MuQ-MuLan embeddings and no pretrained SSL weights, only the metadata,
+the official split-0 files and one 5.4 GB audio chunk. Chunk `00` holds 586 tracks;
+in the earlier CPU smoke test about 112 of them fell in the training split
+([`reports/2026-03-25.md`](reports/2026-03-25.md)), and the 15-chunk run in
+[`reports/2026-04-02.md`](reports/2026-04-02.md) had a train / validation / test ratio
+of roughly 1986 / 746 / 877. The run below found 112 / 41 / 46 tracks.
+
+**Commands** (on a single-GPU Linux box, from the repo root):
+
+```bash
+bash cloud/setup.sh                                                  # deps, auto-detects CUDA
+pip install torch-geometric==2.7.0                                   # setup.sh is unpinned; see "Deviation"
+python scripts/download_mtg_jamendo.py --output data/mtg_jamendo --chunks 0   # metadata + splits + chunk 00
+python scripts/download_mtg_jamendo.py --output data/mtg_jamendo --verify
+python scripts/precompute_spectrograms.py --data_root data/mtg_jamendo      # cache log-mels once
+python train.py --run_name smoke_baseline_chunk00_seed0 --seed 0 \
+    --epochs 50 --batch_size 24 --output_dir outputs/smoke
+```
+
+The dataset loader keeps only tracks whose audio is present, so no extra flag is
+needed to restrict training to chunk `00`. Test metrics land in
+`outputs/smoke/smoke_baseline_chunk00_seed0/results.json`; print the table row with:
+
+```bash
+python - <<'EOF'
+import json
+m = json.load(open("outputs/smoke/smoke_baseline_chunk00_seed0/results.json"))["test_metrics"]
+gap = m.get("mAP_subgenre_common", 0) - m.get("mAP_subgenre_rare", 0)
+print(" | ".join(f"{v:.4f}" for v in (m["mAP_all"], m["mAP_mood"], m["mAP_genre"],
+                                     m["mAP_subgenre"], m["consistency_overall"], gap)))
+EOF
+```
+
+**Estimated time and cost.** This estimate was made before the run, from the repo's
+own notes; the measured figures are under the results table:
+
+| Step | Estimate | Basis |
+|---|---|---|
+| `cloud/setup.sh` | ~3 min | [`cloud/README.md`](cloud/README.md) |
+| Download metadata + chunk `00` (5.4 GB) | ~5–15 min | depends on the pod's link to the MTG CDN |
+| Precompute spectrograms | ~5–10 min, CPU | 0.5–2 s per file ([`reports/2026-04-02.md`](reports/2026-04-02.md)) |
+| Train 50 epochs + test | ~5–10 min of GPU time | ~5 steps per epoch at batch size 24 on cached spectrograms |
+| **Total pod time** | **~20–40 min on one A10 or L4 (24 GB)** | |
+
+The GPU is busy for only a few minutes; most of the pod time is download and
+caching. At RunPod's on-demand L4 price of $0.69/hr (pricing page, 17 Dec 2026)
+that is about $0.25–0.50, and an A10 at a similar hourly rate costs about the same.
+The CNN baseline fits comfortably in 24 GB.
+
+One caveat on the schedule: `lr_warmup` is 1,000 optimizer steps
+(`configs/default.py`) and the scheduler steps once per batch, so ~250 steps on one
+chunk never leave linear warmup, and the learning rate peaks at about a quarter of
+`--lr`. The numbers below are therefore a pipeline check, not a tuned baseline.
+
+| Run | Audio | Seed | Epochs | Test mAP (all) | mood | genre | sub-genre | Consistency | Rare gap |
+|---|---|---|---|---|---|---|---|---|---|
+| `baseline` (ATGNN) | chunk `00` | 0 | 50 | 0.0800 | 0.0800 | 0.0000 (no labels) | 0.0000 (no labels) | 0.8502 | 0.0000 (not computed) |
+
+Run on 29 Dec 2026 at commit `94c8aa8`. The test metrics use the checkpoint with the
+best validation mAP (0.1584, epoch 8 of 50).
+
+**How to read this row:**
+
+- **Genre and sub-genre were not evaluated.** `utils/dataset.py` reads
+  `splits/split-0/{train,validation,test}.tsv`, which the downloader fills from the
+  mood/theme subset. Those files contain no genre tags, so every genre and sub-genre
+  target is zero and `compute_map` returns 0.0 when no class has a positive.
+- **The mAP averages two classes.** With the loader's label parsing, the 46 test tracks
+  have positives for only two of the eight moods: energetic (3 tracks) and dark (2).
+  The loader also keeps only the first tag of tracks that have several.
+- **The rare gap is not a measurement.** `evaluate()` does not return the rare and
+  common sub-genre mAPs, so the snippet above falls back to 0 for both.
+
+The first two points come from the data loading, not the chunk size, so check them
+before the full Table 1 runs.
+
+**Measured time and cost.** One Vast.ai A10 (24 GB, $0.253/hr) instead of RunPod, with
+the `pytorch/pytorch:2.4.1-cuda12.4-cudnn9-runtime` image. The instance was up for
+86 min and cost about $0.38.
+
+| Step | Measured |
+|---|---|
+| `cloud/setup.sh` | under 1 min |
+| Download metadata + chunk `00` | 44 min (about 2.1 MB/s from the CDN) |
+| Precompute spectrograms | 2 min |
+| Train 50 epochs + test | 7 min |
+| Idle after the failed first attempt | 30 min |
+
+**Deviation.** The first training attempt crashed in the first forward pass, before
+any metric: `cloud/setup.sh` installs `torch-geometric` unpinned and got 2.8.1, whose
+`knn_graph` needs `pyg-lib>=0.6.0`. Installing 2.7.0, the version pinned in
+`requirements.txt`, fixed it, and the same training command then ran once to
+completion. The `pip install` line above was added for this reason.
 
 ---
 
